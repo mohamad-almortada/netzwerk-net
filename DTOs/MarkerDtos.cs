@@ -41,6 +41,12 @@ public class MarkerQuery
     public int? CategoryId { get; set; }
     public string? Status { get; set; }
     public int? MapId { get; set; }
+    /// <summary>Teilstring in Titel oder Beschreibung (ohne Groß-/Kleinschreibung), 2-100 Zeichen.</summary>
+    [StringLength(100, MinimumLength = 2, ErrorMessage = "Suchtext: 2-100 Zeichen.")]
+    public string? Q { get; set; }
+    /// <summary>oldest (Standard, nach Id) | newest | score (beste zuerst) | title (A-Z).</summary>
+    [RegularExpression("^(newest|oldest|score|title)$", ErrorMessage = "sort: newest, oldest, score oder title.")]
+    public string? Sort { get; set; }
     /// <summary>Nur eigene Marker.</summary>
     public bool Mine { get; set; }
     [Range(1, int.MaxValue)] public int Page { get; set; } = 1;

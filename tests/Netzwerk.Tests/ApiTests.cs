@@ -241,6 +241,96 @@ public class ApiTests(ApiFactory factory)
         Assert.Equal(HttpStatusCode.BadRequest, (await user.Http.GetAsync("/api/Marker?pageSize=100000")).StatusCode);
     }
 
+    // ---------- Suche und Sortierung ----------
+
+    private static string Token() => "zq" + Guid.NewGuid().ToString("N")[..10];
+
+    private static async Task<List<MarkerDto>> ListAsync(TestClient client, string query)
+    {
+        var response = await client.Http.GetAsync($"/api/Marker?{query}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<List<MarkerDto>>())!;
+    }
+
+    [Fact]
+    public async Task Marker_search_matches_title_and_description_case_insensitive()
+    {
+        var user = await TestClient.RegisterAsync(factory);
+        var mapId = await user.DefaultMapIdAsync();
+        var token = Token();
+        await user.CreateMarkerAsync(mapId, title: $"Treff {token}");
+        var withDescription = await user.Http.PostAsJsonAsync("/api/Marker", new MarkerRequest
+            { Title = "Nur Beschreibung", Description = $"hier: {token}", Lat = 1, Lon = 1, MapId = mapId });
+        withDescription.EnsureSuccessStatusCode();
+        await user.CreateMarkerAsync(mapId, title: "Anderer " + Token());
+
+        var hits = await ListAsync(user, $"q={token.ToUpperInvariant()}");
+        Assert.Equal(2, hits.Count);
+        var total = (await user.Http.GetAsync($"/api/Marker?q={token}")).Headers.GetValues("X-Total-Count").Single();
+        Assert.Equal("2", total);
+    }
+
+    [Fact]
+    public async Task Marker_search_treats_wildcards_as_literal_characters()
+    {
+        var user = await TestClient.RegisterAsync(factory);
+        var mapId = await user.DefaultMapIdAsync();
+        var token = Token();
+        await user.CreateMarkerAsync(mapId, title: $"{token} 50% Rabatt");
+        await user.CreateMarkerAsync(mapId, title: $"{token} 50x Rabatt");
+        await user.CreateMarkerAsync(mapId, title: $"{token}_a");
+        await user.CreateMarkerAsync(mapId, title: $"{token}Xa");
+
+        Assert.Single(await ListAsync(user, $"q={Uri.EscapeDataString(token + " 50% R")}"));
+        Assert.Single(await ListAsync(user, $"q={Uri.EscapeDataString(token + "_a")}"));
+        Assert.Empty(await ListAsync(user, "q=%25%25")); // "%%" ist kein Wildcard
+    }
+
+    [Fact]
+    public async Task Marker_search_validates_input_and_respects_visibility()
+    {
+        var owner = await TestClient.RegisterAsync(factory);
+        var other = await TestClient.RegisterAsync(factory);
+        var token = Token();
+        var map = (await (await owner.Http.PostAsJsonAsync("/api/Map", new MapRequest { Title = "Geheim", IsPublic = false }))
+            .Content.ReadFromJsonAsync<MapDto>())!;
+        await owner.CreateMarkerAsync(map.Id, title: $"Versteck {token}");
+
+        Assert.Single(await ListAsync(owner, $"q={token}"));
+        Assert.Empty(await ListAsync(other, $"q={token}"));
+
+        foreach (var bad in new[] { "q=a", "q=" + new string('x', 101), "q=%20a%20", "sort=zufall" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await owner.Http.GetAsync($"/api/Marker?{bad}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Marker_sort_orders_by_age_score_and_title_with_stable_pages()
+    {
+        var user = await TestClient.RegisterAsync(factory);
+        var voter = await TestClient.RegisterAsync(factory);
+        var mapId = await user.DefaultMapIdAsync();
+        var token = Token();
+        var b = await user.CreateMarkerAsync(mapId, title: $"{token} b");
+        var a = await user.CreateMarkerAsync(mapId, title: $"{token} A");
+        var c = await user.CreateMarkerAsync(mapId, title: $"{token} c");
+        await voter.Http.PostAsJsonAsync("/api/Vote", new VoteRequest { MarkerId = c.Id, VoteValue = 1 });
+
+        string[] Titles(List<MarkerDto> list) => list.Select(m => m.Title[(token.Length + 1)..]).ToArray();
+
+        Assert.Equal(["b", "A", "c"], Titles(await ListAsync(user, $"q={token}")));                 // Standard = oldest
+        Assert.Equal(["b", "A", "c"], Titles(await ListAsync(user, $"q={token}&sort=oldest")));
+        Assert.Equal(["c", "A", "b"], Titles(await ListAsync(user, $"q={token}&sort=newest")));
+        Assert.Equal(["A", "b", "c"], Titles(await ListAsync(user, $"q={token}&sort=title")));      // ohne Groß/Klein
+        Assert.Equal("c", Titles(await ListAsync(user, $"q={token}&sort=score"))[0]);
+
+        // Seiten bei gleicher Bewertung (b, A haben 0) bleiben stabil: keine Duplikate, keine Lücken
+        var seen = new List<int>();
+        foreach (var page in new[] { 1, 2, 3 })
+            seen.AddRange((await ListAsync(user, $"q={token}&sort=score&pageSize=1&page={page}")).Select(m => m.Id));
+        Assert.Equal(new[] { a.Id, b.Id, c.Id }.Order(), seen.Order());
+        Assert.Equal(3, seen.Distinct().Count());
+    }
+
     // ---------- Kategorien, Nutzer ----------
 
     [Fact]
