@@ -34,3 +34,6 @@ secrets.json
 .idea/
 .claude/
 .run/
+
+# dotnet CLI home
+.local/
