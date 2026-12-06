@@ -384,6 +384,69 @@ public class ApiTests(ApiFactory factory)
         Assert.Equal(0, dto.Score);
     }
 
+    // ---------- Passwort ändern / überall abmelden ----------
+
+    [Fact]
+    public async Task Change_password_rotates_sessions_and_old_password_stops_working()
+    {
+        var user = await TestClient.RegisterAsync(factory);
+        var anon = TestClient.Anonymous(factory);
+        var oldRefresh = user.Auth.RefreshToken!;
+
+        var wrong = await user.Http.PutAsJsonAsync("/api/Auth/password",
+            new ChangePasswordRequest { CurrentPassword = "falsch-falsch", NewPassword = "neues-passwort1" });
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode); // bewusst kein 401: das Frontend würde abmelden
+
+        var same = await user.Http.PutAsJsonAsync("/api/Auth/password",
+            new ChangePasswordRequest { CurrentPassword = "passwort123", NewPassword = "passwort123" });
+        Assert.Equal(HttpStatusCode.BadRequest, same.StatusCode);
+
+        var ok = await user.Http.PutAsJsonAsync("/api/Auth/password",
+            new ChangePasswordRequest { CurrentPassword = "passwort123", NewPassword = "neues-passwort1" });
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var fresh = (await ok.Content.ReadFromJsonAsync<AuthResponse>())!;
+        Assert.NotEqual(oldRefresh, fresh.RefreshToken);
+
+        // altes Refresh-Token tot, neues funktioniert, Login nur noch mit neuem Passwort
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.Http.PostAsJsonAsync("/api/Auth/refresh",
+            new RefreshRequest { RefreshToken = oldRefresh })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.Http.PostAsJsonAsync("/api/Auth/login",
+            new LoginRequest { Username = user.Username, Password = "passwort123" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await anon.Http.PostAsJsonAsync("/api/Auth/login",
+            new LoginRequest { Username = user.Username, Password = "neues-passwort1" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Change_password_validates_and_is_closed_to_guests()
+    {
+        var user = await TestClient.RegisterAsync(factory);
+        var tooShort = await user.Http.PutAsJsonAsync("/api/Auth/password",
+            new ChangePasswordRequest { CurrentPassword = "passwort123", NewPassword = "kurz" });
+        Assert.Equal(HttpStatusCode.BadRequest, tooShort.StatusCode);
+
+        var guest = await TestClient.GuestAsync(factory);
+        var denied = await guest.Http.PutAsJsonAsync("/api/Auth/password",
+            new ChangePasswordRequest { CurrentPassword = "passwort123", NewPassword = "neues-passwort1" });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await guest.Http.PostAsync("/api/Auth/logout-all", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_all_revokes_every_session()
+    {
+        var first = await TestClient.RegisterAsync(factory);
+        var anon = TestClient.Anonymous(factory);
+        var second = (await (await anon.Http.PostAsJsonAsync("/api/Auth/login",
+            new LoginRequest { Username = first.Username, Password = "passwort123" }))
+            .Content.ReadFromJsonAsync<AuthResponse>())!;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.Http.PostAsync("/api/Auth/logout-all", null)).StatusCode);
+
+        foreach (var token in new[] { first.Auth.RefreshToken!, second.RefreshToken! })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anon.Http.PostAsJsonAsync("/api/Auth/refresh",
+                new RefreshRequest { RefreshToken = token })).StatusCode);
+    }
+
     // ---------- Fehlerformat ----------
 
     [Fact]

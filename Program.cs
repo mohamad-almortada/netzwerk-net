@@ -1,6 +1,8 @@
+using System.Net;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -114,9 +116,24 @@ var allowedOrigins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ??
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
     policy.WithOrigins(allowedOrigins).AllowAnyMethod().AllowAnyHeader().WithExposedHeaders("X-Total-Count")));
 
+// Hinter einem Reverse Proxy: nur dessen X-Forwarded-For/-Proto auswerten, sonst sieht der Rate Limiter nur die Proxy-IP.
+var forwardedCfg = config.GetSection("ForwardedHeaders");
+var useForwardedHeaders = forwardedCfg.GetValue("Enabled", false);
+if (useForwardedHeaders)
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        // Standard: nur Loopback vertrauen. Weitere Proxys explizit eintragen, sonst ließe sich die IP fälschen.
+        foreach (var ip in forwardedCfg.GetSection("KnownProxies").Get<string[]>() ?? [])
+            options.KnownProxies.Add(IPAddress.Parse(ip));
+        foreach (var cidr in forwardedCfg.GetSection("KnownNetworks").Get<string[]>() ?? [])
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(cidr));
+    });
+
 // ---------- Pipeline ----------
 var app = builder.Build();
 
+if (useForwardedHeaders) app.UseForwardedHeaders();
 app.UseExceptionHandler();
 if (app.Environment.IsDevelopment())
 {
@@ -147,6 +164,8 @@ if (!runsUnderEfTools)
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<ApiContext>();
     if (config.GetValue("Database:MigrateOnStartup", false)) await db.Database.MigrateAsync();
+
+    await AuthService.PurgeTokensAsync(db);
 
     var adminEmails = AuthService.AdminEmails(config);
     if (adminEmails.Count > 0)

@@ -42,6 +42,22 @@ public class AuthController(IAuthService auth, IUserService users, ICurrentUser 
         return NoContent();
     }
 
+    /// <summary>Beendet alle Sitzungen des Nutzers (Refresh-Tokens); ein bereits ausgestelltes Access-Token gilt bis zum Ablauf.</summary>
+    [HttpPost("logout-all")]
+    [Authorize(Roles = Model.Roles.Writers)]
+    public async Task<IActionResult> LogoutAll()
+    {
+        await auth.LogoutAllAsync(current.Id!.Value);
+        return NoContent();
+    }
+
+    /// <summary>Ändert das Passwort, meldet alle anderen Geräte ab und liefert ein neues Token-Paar.</summary>
+    [HttpPut("password")]
+    [Authorize(Roles = Model.Roles.Writers)]
+    [EnableRateLimiting("auth")]
+    public async Task<ActionResult<AuthResponse>> ChangePassword(ChangePasswordRequest request) =>
+        await auth.ChangePasswordAsync(current.Id!.Value, request);
+
     [HttpGet("me")]
     [Authorize(Roles = Model.Roles.Writers)]
     public async Task<ActionResult<UserDto>> Me() => await users.GetUserAsync(current.Id!.Value);

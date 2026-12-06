@@ -28,7 +28,7 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run --launch-profile http
 Beim ersten Start werden die Migrationen angewendet und Testdaten angelegt: `dev` / `dev12345` (Admin), `alice` / `alice12345` (User, mit privater Karte).
 Swagger: http://localhost:5094/swagger – „Authorize“, Token aus `POST /api/Auth/login`.
 
-Tests (21 Integrationstests gegen eine echte Postgres-Datenbank `netzwerk_test`, wird bei jedem Lauf neu angelegt):
+Tests (24 Integrationstests gegen eine echte Postgres-Datenbank `netzwerk_test`, wird bei jedem Lauf neu angelegt):
 
 ```bash
 docker exec netzwerk-pg psql -U postgres -c "create database netzwerk_test"
@@ -39,7 +39,7 @@ dotnet test tests/Netzwerk.Tests
 
 | Bereich | Endpunkte | Wer |
 |---|---|---|
-| Auth | `POST /api/Auth/register`, `login`, `guest`, `refresh`, `logout`; `GET /api/Auth/me` | offen (limitiert); `me` ab User |
+| Auth | `POST /api/Auth/register`, `login`, `guest`, `refresh`, `logout`; `GET /api/Auth/me`, `PUT /api/Auth/password`, `POST /api/Auth/logout-all` | offen (limitiert); `me`, `password`, `logout-all` ab User |
 | Marker | `GET /api/Marker` (Filter + Paginierung), `GET {id}`, `POST`, `PUT {id}`, `DELETE {id}`, `PUT {id}/status` | lesen: alle Angemeldeten inkl. Gast; schreiben: Besitzer/Admin; Status: Admin |
 | Karten | `GET /api/Map[?mine=true]`, `GET {id}`, `POST`, `PUT {id}`, `DELETE {id}` | lesen: öffentlich/eigene; schreiben: Besitzer/Admin |
 | Kategorien | `GET /api/Category`, `POST`, `PUT {id}`, `DELETE {id}` | lesen: alle; pflegen: Admin |
@@ -54,6 +54,10 @@ Die Gesamtzahl steht im Header `X-Total-Count`. Fehler kommen als `application/p
 
 `POST /api/Auth/login` mit `{ "username": "<Benutzername oder E-Mail>", "password": "…" }` liefert `token` (Access, 1 h), `refreshToken` (30 Tage, einmal verwendbar),
 `expiresAt` und `user`. Danach `Authorization: Bearer <token>`. Läuft das Token ab, tauscht `POST /api/Auth/refresh` mit `{ "refreshToken": "…" }` es gegen ein neues Paar.
+
+### Hinter einem Reverse Proxy
+
+Ohne Konfiguration sieht der Rate Limiter nur die Proxy-IP. Mit `ForwardedHeaders__Enabled=true` und `ForwardedHeaders__KnownProxies__0=<IP des Proxys>` (oder `KnownNetworks__0=10.0.0.0/8`) wird `X-Forwarded-For` ausgewertet – nur von diesen Proxys.
 
 ## Entscheidungen
 
@@ -72,6 +76,4 @@ Die Gesamtzahl steht im Header `X-Total-Count`. Fehler kommen als `application/p
 
 Pakete aus der Keycloak-Zeit (`OpenIdConnect`, `Identity.EntityFrameworkCore`, `Mvc 2.2.0`, `DotNetEnv`, `Newtonsoft.Json`) und leere IDE-Ordner wurden entfernt.
 
-## CI
-
-`.github/workflows/ci.yml`: Build mit `-warnaserror`, Tests gegen einen Postgres-Service-Container, Prüfung auf verwundbare Pakete.
+Es gibt bewusst kein GitHub Actions; Build und Tests laufen lokal (`dotnet build -c Release -warnaserror`, `dotnet test tests/Netzwerk.Tests`).

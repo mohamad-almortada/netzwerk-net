@@ -8,6 +8,8 @@ public interface IAuthService
     Task<AuthResponse> LoginAsync(LoginRequest request);
     Task<AuthResponse> RefreshAsync(string refreshToken);
     Task LogoutAsync(string refreshToken);
+    Task LogoutAllAsync(int userId);
+    Task<AuthResponse> ChangePasswordAsync(int userId, ChangePasswordRequest request);
     AuthResponse CreateGuest();
 }
 
