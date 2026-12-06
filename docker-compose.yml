@@ -1,0 +1,62 @@
+# Komplettes Setup: Postgres + API + Frontend.
+# Erwartet die Repos nebeneinander:  ../netzwerk-frontend  und  ./ (dieses Repo).
+#
+#   cp .env.example .env     # JWT_KEY und DB_PASSWORD setzen
+#   docker compose up --build
+#
+# Frontend: http://localhost:${WEB_PORT:-3000}   API: http://localhost:${API_PORT:-5094}/swagger (nur Development)
+# Läuft schon ein Dev-Backend auf :5094 / Frontend auf :3000, API_PORT/WEB_PORT in .env ändern.
+# Die Datenbank hat ein eigenes Volume und ist NICHT die lokale Dev-Datenbank.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: netzwerk
+      POSTGRES_USER: netzwerk
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD in .env setzen}
+    volumes:
+      - netzwerk-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netzwerk -d netzwerk"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=db;Database=netzwerk;Username=netzwerk;Password=${DB_PASSWORD}
+      Jwt__Key: ${JWT_KEY:?JWT_KEY in .env setzen (mind. 32 Zeichen)}
+      Jwt__Issuer: netzwerk-api
+      Jwt__Audience: netzwerk-frontend
+      Database__MigrateOnStartup: "true"
+      Cors__AllowedOrigins__0: http://localhost:${WEB_PORT:-3000}
+      Admin__Emails__0: ${ADMIN_EMAIL:-}
+    ports:
+      - "${API_PORT:-5094}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/8080 && printf \"GET /health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: ../netzwerk-frontend
+      args:
+        # Wird beim Build ins JS gebacken -> muss die vom Browser erreichbare API-URL sein.
+        VITE_API_URL: http://localhost:${API_PORT:-5094}/api
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-3000}:80"
+
+volumes:
+  netzwerk-db:
