@@ -37,15 +37,33 @@ public class MarkerService(ApiContext db, ICurrentUser current) : IMarkerService
         if (!string.IsNullOrWhiteSpace(q.Status)) query = query.Where(m => m.Status == q.Status);
         if (q.MapId is { } mapId) query = query.Where(m => m.MapId == mapId);
 
+        if (q.Q is not null)
+        {
+            var text = q.Q.Trim();
+            if (text.Length < 2) throw new BadRequestException("Suchtext: mindestens 2 Zeichen.");
+            // % _ \ im Suchtext sind Zeichen, keine Platzhalter (Postgres-Standard-Escape ist der Backslash).
+            var escaped = text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+            var pattern = $"%{escaped}%";
+            query = query.Where(m => EF.Functions.ILike(m.Title, pattern, "\\") || EF.Functions.ILike(m.Description, pattern, "\\"));
+        }
+
         var total = await query.CountAsync();
-        var items = await query
-            .OrderBy(m => m.Id)
+        var items = await Sorted(query, q.Sort)
             .Skip((q.Page - 1) * q.PageSize)
             .Take(q.PageSize)
             .Select(Mapping.MarkerProjection)
             .ToListAsync();
         return (items, total);
     }
+
+    /// <summary>Ohne Angabe wie bisher nach Id aufsteigend. Id ist immer der letzte Schlüssel, damit Seiten stabil bleiben.</summary>
+    private static IOrderedQueryable<Marker> Sorted(IQueryable<Marker> query, string? sort) => sort switch
+    {
+        "newest" => query.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id),
+        "score" => query.OrderByDescending(m => m.Votes.Sum(v => (int)v.VoteValue)).ThenBy(m => m.Id),
+        "title" => query.OrderBy(m => m.Title.ToLower()).ThenBy(m => m.Id),
+        _ => query.OrderBy(m => m.Id) // oldest / Standard
+    };
 
     public async Task<MarkerDto> GetMarkerAsync(int markerId) =>
         await Visible().AsNoTracking().Where(m => m.Id == markerId).Select(Mapping.MarkerProjection)

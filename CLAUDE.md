@@ -13,7 +13,7 @@ Kein AutoMapper (ab v15 kommerziell, 13.x verwundbar) – Mapping ist explizit i
 | Befehl | Zweck |
 |---|---|
 | `dotnet run --launch-profile http` | API auf **http://localhost:5094** (Swagger unter `/swagger`) |
-| `dotnet test tests/Netzwerk.Tests` | 24 Integrationstests (brauchen Postgres, siehe unten) |
+| `dotnet test tests/Netzwerk.Tests` | 28 Integrationstests (brauchen Postgres, siehe unten) |
 | `dotnet ef migrations add <Name>` | neue Migration (Tool: `dotnet-ef` **10.0.x**, nicht 11!) |
 | `dotnet ef database update` | Migrationen anwenden (in Development läuft das beim Start automatisch) |
 | `docker compose up --build` | Postgres + API + Frontend (siehe `docker-compose.yml`, `.env.example`) |
@@ -72,7 +72,8 @@ Beide Repos werden **zusammen** betrachtet; dieser Vertrag muss auf beiden Seite
 - **Lat/Lon sind `double`** (früher Strings). Die Migration `SecurityAndFeatures` enthält handgeschriebenes SQL mit `USING "Lat"::double precision`,
   weil EF unter Postgres sonst scheitert. Bei Migrationen mit Typwechsel Text→Zahl immer das SQL prüfen (`dotnet ef migrations script`).
 - Unter `dotnet ef` läuft Migration/Seeding in `Program.cs` bewusst nicht (`GetEntryAssembly().Name == "ef"`).
-- `GET /api/Marker` ist paginiert (`pageSize` ≤ 500) und filterbar (`minLat/maxLat/minLon/maxLon`, `categoryId`, `status`, `mapId`, `mine`); Gesamtzahl im Header `X-Total-Count` (CORS-exposed).
+- `GET /api/Marker` ist paginiert (`pageSize` ≤ 500) und filterbar (`minLat/maxLat/minLon/maxLon`, `categoryId`, `status`, `mapId`, `mine`) sowie durchsuch- und sortierbar (`q`, `sort=oldest|newest|score|title`; ohne `sort` nach Id aufsteigend, Id ist immer letzter Sortierschlüssel, damit Seiten stabil bleiben); Gesamtzahl im Header `X-Total-Count` (CORS-exposed).
+- Textsuche: `EF.Functions.ILike` **immer mit explizitem Escape-Zeichen** (`"\\"`). Die Variante ohne dritten Parameter ließ `\%` im Suchtext nicht als wörtliches `%` gelten (Test `Marker_search_treats_wildcards_as_literal_characters`). Whitespace-only-`q` wird von MVC zu `null` (= keine Suche).
 - Tests setzen Konfiguration über Umgebungsvariablen (nicht `ConfigureAppConfiguration`), weil `Program.cs` sie schon beim Aufbau liest.
 - Der Rate Limiter braucht `UseRouting` **vor** `UseRateLimiter`, sonst greifen `[EnableRateLimiting]`-Attribute nicht; CORS davor, damit 429 CORS-Header hat.
 - Compose: `Jwt__*` und Connection-String kommen als Umgebungsvariablen (user-secrets erreichen keinen Container); die DB hat ein **eigenes Volume**,

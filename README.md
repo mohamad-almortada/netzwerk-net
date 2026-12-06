@@ -28,7 +28,7 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run --launch-profile http
 Beim ersten Start werden die Migrationen angewendet und Testdaten angelegt: `dev` / `dev12345` (Admin), `alice` / `alice12345` (User, mit privater Karte).
 Swagger: http://localhost:5094/swagger – „Authorize“, Token aus `POST /api/Auth/login`.
 
-Tests (24 Integrationstests gegen eine echte Postgres-Datenbank `netzwerk_test`, wird bei jedem Lauf neu angelegt):
+Tests (28 Integrationstests gegen eine echte Postgres-Datenbank `netzwerk_test`, wird bei jedem Lauf neu angelegt):
 
 ```bash
 docker exec netzwerk-pg psql -U postgres -c "create database netzwerk_test"
@@ -47,7 +47,7 @@ dotnet test tests/Netzwerk.Tests
 | Nutzer | `GET /api/User` (Liste), `GET {id}`, `PUT {id}`, `DELETE {id}`, `GET {id}/public` | Liste: Admin; Rest: selbst oder Admin; `public`: alle |
 | System | `GET /health` | offen |
 
-`GET /api/Marker` Parameter: `minLat`, `maxLat`, `minLon`, `maxLon`, `categoryId`, `status` (`pending|verified|rejected`), `mapId`, `mine`, `page`, `pageSize` (≤ 500).
+`GET /api/Marker` Parameter: `minLat`, `maxLat`, `minLon`, `maxLon`, `categoryId`, `status` (`pending|verified|rejected`), `mapId`, `mine`, `q` (Textsuche in Titel/Beschreibung, 2–100 Zeichen, ohne Groß-/Kleinschreibung, `%` und `_` zählen wörtlich), `sort` (`oldest` = Standard nach Id, `newest`, `score` = beste zuerst, `title` = A–Z), `page`, `pageSize` (≤ 500).
 Die Gesamtzahl steht im Header `X-Total-Count`. Fehler kommen als `application/problem+json` (RFC 7807).
 
 ### Anmelden
