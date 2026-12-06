@@ -1,79 +1,55 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using Netzwerk.DTOs;
 using Netzwerk.Interfaces;
+using Netzwerk.Model;
 
 namespace Netzwerk.Controllers;
 
-[Route("api/[controller]")]
 [ApiController]
+[Route("api/[controller]")]
 [Authorize]
-public class MarkerController(IMarkerService markerService) : ControllerBase
+public class MarkerController(IMarkerService markers) : ControllerBase
 {
+    /// <summary>
+    /// Sichtbare Marker, optional nach Kartenausschnitt (minLat/maxLat/minLon/maxLon), Kategorie, Status, Karte.
+    /// Paginiert (page, pageSize ≤ 500); Gesamtzahl im Header <c>X-Total-Count</c>.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<MarkerDto>>> GetMarker()
+    public async Task<ActionResult<IEnumerable<MarkerDto>>> GetMarkers([FromQuery] MarkerQuery query)
     {
-        var markers = await markerService.GetMarkersAsync();
-        return Ok(markers);
+        var (items, total) = await markers.GetMarkersAsync(query);
+        Response.Headers["X-Total-Count"] = total.ToString();
+        return Ok(items);
     }
 
     [HttpGet("{id:int}")]
-    public async Task<ActionResult<MarkerDto>> GetMarker(int id)
-    {
-        var marker = await markerService.GetMarkerAsync(id);
-        if (marker == null) return NotFound();
+    public async Task<ActionResult<MarkerDto>> GetMarker(int id) => await markers.GetMarkerAsync(id);
 
-        return Ok(marker);
-    }
-
-    [HttpGet("{latitude}/{longitude}")]
-    public async Task<ActionResult<MarkerDto>> GetMarkerByCoodrinate(string latitude, string longitude)
-    {
-        var marker = await markerService.GetMarkerAsync(latitude, longitude);
-        if (marker == null) return NotFound();
-
-        return Ok(marker);
-    }
-
-    [Authorize(Policy = "NotGuest")]
     [HttpPost]
-    public async Task<IActionResult> PostMarker(MarkerDto markerDto)
+    [Authorize(Roles = Roles.Writers)]
+    public async Task<ActionResult<MarkerDto>> PostMarker(MarkerRequest request)
     {
-        try
-        {
-            var markerResponse = await markerService.CreateMarkerAsync(markerDto);
-            return Ok(markerResponse);
-        }
-        catch (DbUpdateException e)
-        {
-            return BadRequest(e.InnerException?.Message);
-        }
+        var marker = await markers.CreateMarkerAsync(request);
+        return CreatedAtAction(nameof(GetMarker), new { id = marker.Id }, marker);
     }
 
-    [Authorize(Policy = "NotGuest")]
+    [HttpPut("{id:int}")]
+    [Authorize(Roles = Roles.Writers)]
+    public async Task<ActionResult<MarkerDto>> PutMarker(int id, MarkerRequest request) =>
+        await markers.UpdateMarkerAsync(id, request);
+
     [HttpDelete("{id:int}")]
+    [Authorize(Roles = Roles.Writers)]
     public async Task<IActionResult> DeleteMarker(int id)
     {
-        var marker = await markerService.DeleteMarkerAsync(id);
-        if (!marker) return NotFound();
-
+        await markers.DeleteMarkerAsync(id);
         return NoContent();
     }
 
-    [Authorize(Policy = "NotGuest")]
-    [HttpPut("{id:int}")]
-    public async Task<IActionResult> PutMarker(int id, MarkerDto marker)
-    {
-        try
-        {
-            var myMarker = await markerService.UpdateMarkerAsync(id, marker);
-
-            return Ok(myMarker);
-        }
-        catch (Exception e)
-        {
-            return StatusCode(500, e.Message);
-        }
-    }
+    /// <summary>Admin-Entscheidung: verified / rejected / pending (Votes ändern sie danach nicht mehr).</summary>
+    [HttpPut("{id:int}/status")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<ActionResult<MarkerDto>> PutStatus(int id, StatusRequest request) =>
+        await markers.SetStatusAsync(id, request.Status);
 }

@@ -1,80 +1,40 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using Netzwerk.DTOs;
 using Netzwerk.Interfaces;
+using Netzwerk.Model;
 
 namespace Netzwerk.Controllers;
 
-[Route("api/[controller]")]
 [ApiController]
+[Route("api/[controller]")]
 [Authorize]
-public class UserController(IUserService userService) : ControllerBase
+public class UserController(IUserService users) : ControllerBase
 {
+    /// <summary>Alle Nutzer inkl. E-Mail - nur Admins.</summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<UsersDto>>> GetUsers()
-    {
-        var users = await userService.GetUsersAsync();
-        return Ok(users);
-    }
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<ActionResult<IEnumerable<UserDto>>> GetUsers() => Ok(await users.GetUsersAsync());
 
-    [HttpGet("{id}")]
-    public async Task<ActionResult<UsersDto>> GetUser(int id)
-    {
-        var user = await userService.GetUserAsync(id);
-        if (user == null) return NotFound();
+    /// <summary>Eigenes Profil oder (Admin) beliebiges Profil.</summary>
+    [HttpGet("{id:int}")]
+    [Authorize(Roles = Roles.Writers)]
+    public async Task<ActionResult<UserDto>> GetUser(int id) => await users.GetUserAsync(id);
 
-        return Ok(user);
-    }
+    /// <summary>Öffentliche Sicht (nur Id + Benutzername), für alle Angemeldeten.</summary>
+    [HttpGet("{id:int}/public")]
+    public async Task<ActionResult<PublicUserDto>> GetPublicUser(int id) => await users.GetPublicUserAsync(id);
 
-    [HttpGet("{latitude}/{longitude}")]
-    public async Task<ActionResult<UsersDto>> GetUserByCoodrinate(string latitude, string longitude)
-    {
-        var user = await userService.GetUserAsync(latitude, longitude);
-        if (user == null) return NotFound();
+    [HttpPut("{id:int}")]
+    [Authorize(Roles = Roles.Writers)]
+    public async Task<ActionResult<UserDto>> PutUser(int id, UpdateUserRequest request) =>
+        await users.UpdateUserAsync(id, request);
 
-        return Ok(user);
-    }
-
-    [Authorize(Policy = "NotGuest")]
-    [HttpPost]
-    [AllowAnonymous]
-    public async Task<IActionResult> PostUser(UsersDto userDto)
-    {
-        try
-        {
-            var userResponse = await userService.CreateUserAsync(userDto);
-            return Ok(userResponse);
-        }
-        catch (DbUpdateException e)
-        {
-            return BadRequest(e.InnerException?.Message);
-        }
-    }
-
-    [Authorize(Policy = "NotGuest")]
-    [HttpDelete("{id}")]
+    [HttpDelete("{id:int}")]
+    [Authorize(Roles = Roles.Writers)]
     public async Task<IActionResult> DeleteUser(int id)
     {
-        var user = await userService.DeleteUserAsync(id);
-        if (!user) return NotFound();
-
+        await users.DeleteUserAsync(id);
         return NoContent();
-    }
-
-    [Authorize(Policy = "NotGuest")]
-    [HttpPut("{id:int}")]
-    public async Task<IActionResult> PutUser(int id, UsersDto user)
-    {
-        try
-        {
-            var myUser = await userService.UpdateUserAsync(id, user);
-
-            return Ok(myUser);
-        }
-        catch (Exception e)
-        {
-            return StatusCode(500, e.Message);
-        }
     }
 }

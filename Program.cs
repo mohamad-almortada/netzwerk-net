@@ -1,145 +1,123 @@
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using Netzwerk.Data;
+using Netzwerk.Infrastructure;
 using Netzwerk.Interfaces;
-using Netzwerk.Mappers;
 using Netzwerk.Model;
 using Netzwerk.Services;
-using Newtonsoft.Json;
-
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddControllers()
-    .AddNewtonsoftJson(options => { options.SerializerSettings.ReferenceLoopHandling = ReferenceLoopHandling.Ignore; });
+var config = builder.Configuration;
+
+// ---------- Konfiguration prüfen ----------
+var jwtSettings = config.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
+if (string.IsNullOrWhiteSpace(jwtSettings.Issuer) || string.IsNullOrWhiteSpace(jwtSettings.Audience) ||
+    Encoding.UTF8.GetByteCount(jwtSettings.Key) < 32 || jwtSettings.Key.StartsWith("Override"))
+    throw new InvalidOperationException(
+        "Jwt:Key (mind. 32 Zeichen), Jwt:Issuer und Jwt:Audience fehlen. " +
+        "Lokal: dotnet user-secrets set \"Jwt:Key\" \"...\"; im Container: Umgebungsvariablen Jwt__Key usw.");
+
+// ---------- Services ----------
+builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddHttpContextAccessor();
+
 builder.Services.AddEndpointsApiExplorer();
-
-
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new OpenApiInfo { Title = "My API", Version = "v1" });
-
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "Netzwerk API", Version = "v1" });
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         In = ParameterLocation.Header,
-        Description = "Enter Jwt token: Bearer {token}",
+        Description = "JWT eintragen (ohne \"Bearer \"). Token via POST /api/Auth/login.",
         Name = "Authorization",
         Type = SecuritySchemeType.Http,
         Scheme = "bearer",
         BearerFormat = "JWT"
     });
-
-    c.AddSecurityRequirement(new OpenApiSecurityRequirement
+    c.AddSecurityRequirement(document => new OpenApiSecurityRequirement
     {
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference
-                {
-                    Type = ReferenceType.SecurityScheme,
-                    Id = "Bearer"
-                }
-            },
-            []
-        }
+        [new OpenApiSecuritySchemeReference("Bearer", document)] = []
     });
 });
 
-
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 builder.Services.AddDbContext<ApiContext>(options =>
-    options.UseNpgsql(connectionString));
+    options.UseNpgsql(config.GetConnectionString("DefaultConnection")));
 
-
+builder.Services.AddScoped<ICurrentUser, CurrentUser>();
+builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IUserService, UserService>();
-builder.Services.AddScoped<IMarkerService, MarkerService>();
 builder.Services.AddScoped<IMapService, MapService>();
+builder.Services.AddScoped<IMarkerService, MarkerService>();
 builder.Services.AddScoped<IVoteService, VoteService>();
 builder.Services.AddScoped<ICategoryService, CategoryService>();
-builder.Services.AddAutoMapper(typeof(MappingProfile));
 builder.Services.AddSingleton<JwtTokenService>();
+builder.Services.Configure<JwtOptions>(config.GetSection("Jwt"));
 
-var jwtSettings = builder.Configuration.GetSection("Jwt");
-builder.Services.Configure<JwtOptions>(jwtSettings);
-
-builder.Services.AddAuthentication(options =>
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
     {
-        options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-        options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-    })
-    .AddJwtBearer("Bearer", options =>
-    {
+        options.MapInboundClaims = false; // Claims behalten ihre Namen (uid, role, name)
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
             ValidateAudience = true,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
-            ValidIssuer = jwtSettings["Issuer"],
-            ValidAudience = jwtSettings["Audience"],
-            IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(jwtSettings["Key"] ?? throw new InvalidOperationException())),
+            ValidIssuer = jwtSettings.Issuer,
+            ValidAudience = jwtSettings.Audience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSettings.Key)),
+            RoleClaimType = "role",
+            NameClaimType = "name",
+            ClockSkew = TimeSpan.FromSeconds(30)
         };
     });
+builder.Services.AddAuthorization();
 
-builder.Services.AddAuthorization(options =>
-{
-    // Gast-Tokens (Claim guest=true) dürfen nur lesen.
-    options.AddPolicy("NotGuest", policy => policy
-        .RequireAuthenticatedUser()
-        .RequireAssertion(ctx => !ctx.User.HasClaim("guest", "true")));
-});
-
-var corsOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
-                  ?? ["http://localhost:3000"];
-builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
-    .WithOrigins(corsOrigins)
-    .AllowAnyMethod()
-    .AllowAnyHeader()));
-
+// ---------- Rate Limiting ----------
+var rateLimitCfg = config.GetSection("RateLimiting");
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-    // Allgemein: 300 Anfragen pro Minute pro Benutzer (uid/sub) bzw. Client-IP.
+    // Allgemeines Limit pro Client-IP, großzügig genug für eine Karten-SPA.
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: ClientKey(httpContext),
-            factory: _ => new FixedWindowRateLimiterOptions
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
             {
                 AutoReplenishment = true,
-                PermitLimit = 300,
+                PermitLimit = rateLimitCfg.GetValue("GlobalPermitLimit", 300),
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
 
-    // Login/Register/Guest: 10 pro Minute pro Client-IP (gegen Brute-Force).
+    // Strenges Limit nur für Login/Registrierung/Gast (Brute-Force-Schutz).
     options.AddPolicy("auth", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
             {
                 AutoReplenishment = true,
-                PermitLimit = 10,
+                PermitLimit = rateLimitCfg.GetValue("AuthPermitLimit", 5),
                 QueueLimit = 0,
-                Window = TimeSpan.FromMinutes(1)
+                Window = TimeSpan.FromMinutes(rateLimitCfg.GetValue("AuthWindowMinutes", 5))
             }));
 });
 
-static string ClientKey(HttpContext ctx)
-{
-    var user = ctx.User.FindFirst("uid")?.Value
-               ?? ctx.User.FindFirst("sub")?.Value
-               ?? ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-    return user is not null
-        ? $"user:{user}"
-        : $"ip:{ctx.Connection.RemoteIpAddress}";
-}
+var allowedOrigins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? ["http://localhost:3000"];
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
+    policy.WithOrigins(allowedOrigins).AllowAnyMethod().AllowAnyHeader().WithExposedHeaders("X-Total-Count")));
+
+// ---------- Pipeline ----------
 var app = builder.Build();
+
+app.UseExceptionHandler();
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -147,13 +125,39 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseRouting();
+// CORS vor dem Rate Limiter, damit auch 429-Antworten CORS-Header tragen.
 app.UseCors();
-
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
-// Nach der Authentifizierung, damit der Benutzer für das Limit bekannt ist.
-app.UseRateLimiter();
 
 app.MapControllers();
+app.MapGet("/health", async (ApiContext db) =>
+        await db.Database.CanConnectAsync()
+            ? Results.Ok(new { status = "ok" })
+            : Results.Json(new { status = "database unavailable" }, statusCode: 503))
+    .AllowAnonymous()
+    .DisableRateLimiting();
+
+// ---------- Start: Migrationen, Admins, Dev-Daten ----------
+// Unter `dotnet ef` (Entwurfszeit) dürfen Migrationen/Seeding nicht automatisch laufen.
+var runsUnderEfTools = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name == "ef";
+if (!runsUnderEfTools)
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<ApiContext>();
+    if (config.GetValue("Database:MigrateOnStartup", false)) await db.Database.MigrateAsync();
+
+    var adminEmails = AuthService.AdminEmails(config);
+    if (adminEmails.Count > 0)
+        await db.Users.Where(u => adminEmails.Contains(u.Email) && u.Role != Roles.Admin)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.Role, Roles.Admin));
+
+    if (config.GetValue("Seed:DevData", false) && app.Environment.IsDevelopment())
+        await DevDataSeeder.SeedAsync(db);
+}
 
 app.Run();
+
+// Für WebApplicationFactory in den Integrationstests.
+public partial class Program;

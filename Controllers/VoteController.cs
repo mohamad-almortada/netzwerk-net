@@ -1,71 +1,24 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using Netzwerk.DTOs;
 using Netzwerk.Interfaces;
+using Netzwerk.Model;
 
 namespace Netzwerk.Controllers;
 
-[Route("api/[controller]")]
 [ApiController]
-[Authorize]
-public class VoteController(IVoteService voteService) : ControllerBase
+[Route("api/[controller]")]
+[Authorize(Roles = Roles.Writers)]
+public class VoteController(IVoteService votes) : ControllerBase
 {
+    /// <summary>Meine abgegebenen Stimmen.</summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<VoteDto>>> GetVote()
-    {
-        var markers = await voteService.GetVotesAsync();
-        return Ok(markers);
-    }
+    public async Task<ActionResult<IEnumerable<VoteDto>>> GetMyVotes() => Ok(await votes.GetMyVotesAsync());
 
-    [HttpGet("{id:int}")]
-    public async Task<ActionResult<VoteDto>> GetVote(int id)
-    {
-        var marker = await voteService.GetVoteAsync(id);
-        if (marker == null) return NotFound();
-
-        return Ok(marker);
-    }
-    
-
-    [Authorize(Policy = "NotGuest")]
+    /// <summary>Stimme abgeben oder ändern (+1 / -1). Eigene Marker sind ausgenommen.</summary>
     [HttpPost]
-    public async Task<IActionResult> PostVote(VoteDto markerDto)
-    {
-        try
-        {
-            var markerResponse = await voteService.CreateVoteAsync(markerDto);
-            return Ok(markerResponse);
-        }
-        catch (DbUpdateException e)
-        {
-            return BadRequest(e.InnerException?.Message);
-        }
-    }
+    public async Task<ActionResult<VoteResultDto>> PostVote(VoteRequest request) => await votes.VoteAsync(request);
 
-    [Authorize(Policy = "NotGuest")]
     [HttpDelete("{id:int}")]
-    public async Task<IActionResult> DeleteVote(int id)
-    {
-        var marker = await voteService.DeleteVoteAsync(id);
-        if (!marker) return NotFound();
-
-        return NoContent();
-    }
-
-    [Authorize(Policy = "NotGuest")]
-    [HttpPut("{id:int}")]
-    public async Task<IActionResult> PutVote(int id, VoteDto marker)
-    {
-        try
-        {
-            var myVote = await voteService.UpdateVoteAsync(id, marker);
-
-            return Ok(myVote);
-        }
-        catch (Exception e)
-        {
-            return StatusCode(500, e.Message);
-        }
-    }
+    public async Task<ActionResult<VoteResultDto>> DeleteVote(int id) => await votes.DeleteVoteAsync(id);
 }

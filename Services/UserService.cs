@@ -1,102 +1,79 @@
-using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Netzwerk.Data;
 using Netzwerk.DTOs;
+using Netzwerk.Infrastructure;
 using Netzwerk.Interfaces;
-using Netzwerk.Model;
+using Netzwerk.Mappers;
 
 namespace Netzwerk.Services;
 
-public class UserService(ApiContext apiContext, ILogger<UserService> logger, IMapper mapper) : IUserService
+public class UserService(ApiContext db, ICurrentUser current) : IUserService
 {
-   public async Task<User> CreateUserAsync(UsersDto userDto)
-{
-    var myUser = mapper.Map<User>(userDto);
-
-    if (!IsEmailUnique(myUser.Email))
-        throw new DbUpdateException("Email already in use");
-
-    myUser.PasswordHash = BCrypt.Net.BCrypt.HashPassword(userDto.Password);
-
-    myUser.CreatedAt = DateTime.UtcNow;
-
-    await apiContext.Users.AddAsync(myUser);
-    await apiContext.SaveChangesAsync();
-
-    return myUser;
-}
-
-
-    public async Task<bool> DeleteUserAsync(int userId)
+    public async Task<IEnumerable<UserDto>> GetUsersAsync()
     {
-        var user = await apiContext.Users.FindAsync(userId);
-        if (user == null) return false;
-
-        apiContext.Users.Remove(user);
-        await apiContext.SaveChangesAsync();
-        return true;
+        if (!current.IsAdmin) throw new ForbiddenException();
+        var users = await db.Users.AsNoTracking().OrderBy(u => u.Id).ToListAsync();
+        return users.Select(u => u.ToDto());
     }
 
-    public async Task<UsersDto?> GetUserAsync(int userId)
+    public async Task<UserDto> GetUserAsync(int userId)
     {
-        var user = await apiContext.Users
-            .SingleOrDefaultAsync(u => u.Id == userId);
-
-        if (user == null) return null;
-
-        var userDto = mapper.Map<UsersDto>(user);
-
-
-        return userDto;
+        RequireSelfOrAdmin(userId);
+        var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId)
+                   ?? throw new NotFoundException();
+        return user.ToDto();
     }
 
-    public async Task<UsersDto?> GetUserAsync(string latitude, string longitude)
+    public async Task<PublicUserDto> GetPublicUserAsync(int userId)
     {
-        var user = (await apiContext.Markers
-            .Include(u => u.User)
-            .SingleOrDefaultAsync(u => u.Lat == latitude && u.Lon == longitude))?.User;
-
-        if (user == null) return null;
-
-        var userDto = mapper.Map<UsersDto>(user);
-
-
-        return userDto;
+        var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId)
+                   ?? throw new NotFoundException();
+        return user.ToPublicDto();
     }
 
-
-    public async Task<UsersDto?> GetUserByEmailAsync(string email)
+    public async Task<UserDto> UpdateUserAsync(int userId, UpdateUserRequest request)
     {
-        var user = await apiContext.Users.SingleOrDefaultAsync(u => u.Email == email);
-        if (user == null) return null;
-        var userDto = mapper.Map<UsersDto>(user);
-        return userDto;
-    }
+        RequireSelfOrAdmin(userId);
+        var user = await db.Users.SingleOrDefaultAsync(u => u.Id == userId) ?? throw new NotFoundException();
 
-    public async Task<UsersDto?> UpdateUserAsync(int userId, UsersDto userDto)
-    {
-        var user = await apiContext.Users.FindAsync(userId);
-        if (user == null) return null;
+        if (request.Username is not null)
+        {
+            var username = request.Username.Trim().ToLowerInvariant();
+            if (await db.Users.AnyAsync(u => u.Username == username && u.Id != userId))
+                throw new ConflictException("Benutzername ist bereits vergeben.");
+            user.Username = username;
+        }
 
-        user.Username = userDto.Username;
-        user.Email = userDto.Email;
+        if (request.Email is not null)
+        {
+            var email = request.Email.Trim().ToLowerInvariant();
+            if (await db.Users.AnyAsync(u => u.Email == email && u.Id != userId))
+                throw new ConflictException("E-Mail ist bereits vergeben.");
+            user.Email = email;
+        }
+
         user.UpdatedAt = DateTime.UtcNow;
-
-        await apiContext.SaveChangesAsync();
-        return userDto;
+        await db.SaveChangesAsync();
+        return user.ToDto();
     }
 
-
-    public async Task<IEnumerable<UsersDto>> GetUsersAsync()
+    public async Task DeleteUserAsync(int userId)
     {
-        var users = await apiContext.Users.ToListAsync();
-        var usersDto = mapper.Map<IEnumerable<UsersDto>>(users);
-        return usersDto;
+        RequireSelfOrAdmin(userId);
+        if (!await db.Users.AnyAsync(u => u.Id == userId)) throw new NotFoundException();
+
+        // Marker/Votes verweisen mit Restrict auf den Nutzer -> in der richtigen Reihenfolge entfernen.
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await db.Markers.Where(m => m.VerifiedBy == userId)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.VerifiedBy, (int?)null));
+        await db.Votes.Where(v => v.UserId == userId).ExecuteDeleteAsync();
+        await db.Markers.Where(m => m.UserId == userId).ExecuteDeleteAsync();
+        await db.Users.Where(u => u.Id == userId).ExecuteDeleteAsync(); // Karten + Refresh-Tokens: Cascade
+        await tx.CommitAsync();
     }
 
-
-    private bool IsEmailUnique(string email)
+    private void RequireSelfOrAdmin(int userId)
     {
-        return !apiContext.Users.Any(u => u.Email == email);
+        if (!current.IsAdmin && current.Id != userId) throw new ForbiddenException();
     }
 }

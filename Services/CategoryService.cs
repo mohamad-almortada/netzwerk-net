@@ -1,51 +1,58 @@
-using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Netzwerk.Data;
 using Netzwerk.DTOs;
+using Netzwerk.Infrastructure;
 using Netzwerk.Interfaces;
+using Netzwerk.Mappers;
 using Netzwerk.Model;
 
 namespace Netzwerk.Services;
 
-public class CategoryService(ApiContext apiContext, IMapper mapper) : ICategoryService
+/// <summary>Kategorien sind gemeinsames Vokabular: Lesen für alle, Pflegen nur für Admins.</summary>
+public class CategoryService(ApiContext db, ICurrentUser current) : ICategoryService
 {
-    public async Task<CategoryDto> CreateCategoryAsync(CategoryDto categoryDto)
+    public async Task<IEnumerable<CategoryDto>> GetCategoriesAsync() =>
+        await db.Categories.AsNoTracking().OrderBy(c => c.Name).Select(Mapping.CategoryProjection).ToListAsync();
+
+    public async Task<CategoryDto> GetCategoryAsync(int categoryId) =>
+        await db.Categories.AsNoTracking().Where(c => c.Id == categoryId).Select(Mapping.CategoryProjection)
+            .SingleOrDefaultAsync() ?? throw new NotFoundException();
+
+    public async Task<CategoryDto> CreateCategoryAsync(CategoryRequest request)
     {
-        var category = mapper.Map<Category>(categoryDto);
-        await apiContext.Categories.AddAsync(category);
-        await apiContext.SaveChangesAsync();
-        return mapper.Map<CategoryDto>(category);
+        RequireAdmin();
+        var name = request.Name.Trim();
+        if (await db.Categories.AnyAsync(c => c.Name == name)) throw new ConflictException("Kategorie existiert bereits.");
+
+        var category = new Category { Name = name };
+        db.Categories.Add(category);
+        await db.SaveChangesAsync();
+        return new CategoryDto { Id = category.Id, Name = category.Name };
     }
 
-    public async Task<CategoryDto?> GetCategoryAsync(int categoryId)
+    public async Task<CategoryDto> UpdateCategoryAsync(int categoryId, CategoryRequest request)
     {
-        var category = await apiContext.Categories.FindAsync(categoryId);
-        return category == null ? null : mapper.Map<CategoryDto>(category);
+        RequireAdmin();
+        var category = await db.Categories.FindAsync(categoryId) ?? throw new NotFoundException();
+        var name = request.Name.Trim();
+        if (await db.Categories.AnyAsync(c => c.Name == name && c.Id != categoryId))
+            throw new ConflictException("Kategorie existiert bereits.");
+
+        category.Name = name;
+        await db.SaveChangesAsync();
+        return new CategoryDto { Id = category.Id, Name = category.Name };
     }
 
-    public async Task<IEnumerable<CategoryDto>> GetCategoriesAsync()
+    public async Task DeleteCategoryAsync(int categoryId)
     {
-        var categories = await apiContext.Categories.ToListAsync();
-        return mapper.Map<List<CategoryDto>>(categories);
+        RequireAdmin();
+        var category = await db.Categories.FindAsync(categoryId) ?? throw new NotFoundException();
+        db.Categories.Remove(category);
+        await db.SaveChangesAsync();
     }
 
-    public async Task<CategoryDto?> UpdateCategoryAsync(int categoryId, CategoryDto categoryDto)
+    private void RequireAdmin()
     {
-        var category = await apiContext.Categories.FindAsync(categoryId);
-        if (category == null) return null;
-        var map = mapper.Map<Category>(categoryDto);
-        category.Name = map.Name;
-        await apiContext.SaveChangesAsync();
-        return mapper.Map<CategoryDto>(category);
-    }
-
-    public async Task<bool> DeleteCategoryAsync(int categoryId)
-    {
-        var category = await apiContext.Categories.FindAsync(categoryId);
-        if (category == null) return false;
-        var map = mapper.Map<Category>(category);
-        apiContext.Categories.Remove(category);
-        await apiContext.SaveChangesAsync();
-        return true;
+        if (!current.IsAdmin) throw new ForbiddenException("Nur Admins dürfen Kategorien pflegen.");
     }
 }

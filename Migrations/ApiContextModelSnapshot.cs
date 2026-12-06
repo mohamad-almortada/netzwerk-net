@@ -17,7 +17,7 @@ namespace Netzwerk.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "9.0.11")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -51,6 +51,9 @@ namespace Netzwerk.Migrations
                         .HasColumnType("character varying(128)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
 
                     b.ToTable("Categories");
                 });
@@ -108,13 +111,11 @@ namespace Netzwerk.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
-                    b.Property<string>("Lat")
-                        .IsRequired()
-                        .HasColumnType("text");
+                    b.Property<double>("Lat")
+                        .HasColumnType("double precision");
 
-                    b.Property<string>("Lon")
-                        .IsRequired()
-                        .HasColumnType("text");
+                    b.Property<double>("Lon")
+                        .HasColumnType("double precision");
 
                     b.Property<int>("MapId")
                         .HasColumnType("integer");
@@ -149,7 +150,44 @@ namespace Netzwerk.Migrations
 
                     b.HasIndex("VerifiedBy");
 
+                    b.HasIndex("Lat", "Lon");
+
                     b.ToTable("Markers");
+                });
+
+            modelBuilder.Entity("Netzwerk.Model.RefreshToken", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("RefreshTokens");
                 });
 
             modelBuilder.Entity("Netzwerk.Model.User", b =>
@@ -173,6 +211,11 @@ namespace Netzwerk.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -182,6 +225,12 @@ namespace Netzwerk.Migrations
                         .HasColumnType("character varying(256)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.HasIndex("Username")
+                        .IsUnique();
 
                     b.ToTable("Users");
                 });
@@ -208,9 +257,10 @@ namespace Netzwerk.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MarkerId");
-
                     b.HasIndex("UserId");
+
+                    b.HasIndex("MarkerId", "UserId")
+                        .IsUnique();
 
                     b.ToTable("Votes");
                 });
@@ -264,6 +314,17 @@ namespace Netzwerk.Migrations
                     b.Navigation("User");
 
                     b.Navigation("Verifier");
+                });
+
+            modelBuilder.Entity("Netzwerk.Model.RefreshToken", b =>
+                {
+                    b.HasOne("Netzwerk.Model.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Netzwerk.Model.Vote", b =>
