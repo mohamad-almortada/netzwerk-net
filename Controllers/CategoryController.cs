@@ -27,6 +27,7 @@ public class CategoryController(ICategoryService categoryService) : ControllerBa
     }
     
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPost]
     public async Task<IActionResult> PostCategory(CategoryDto markerDto)
     {
@@ -41,6 +42,7 @@ public class CategoryController(ICategoryService categoryService) : ControllerBa
         }
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> DeleteCategory(int id)
     {
@@ -50,6 +52,7 @@ public class CategoryController(ICategoryService categoryService) : ControllerBa
         return NoContent();
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPut("{id:int}")]
     public async Task<IActionResult> PutCategory(int id, CategoryDto marker)
     {

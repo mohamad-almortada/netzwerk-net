@@ -3,6 +3,7 @@ using System.Text;
 using BCrypt.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -31,6 +32,7 @@ public class AuthController(
 {
     [HttpPost("login")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public IActionResult Login([FromBody] LoginRequest request)
     {
         var user = db.Users.SingleOrDefault(u => u.Username == request.Username);
@@ -67,6 +69,8 @@ public class AuthController(
     }
 
     [HttpPost("guest")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public IActionResult Guest()
     {
         var jti = Guid.NewGuid().ToString("N");
@@ -84,6 +88,7 @@ public class AuthController(
 
     [HttpPost("register")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Register(RegisterDto dto)
     {
         var permanentCount = await db.Users.CountAsync();
