@@ -28,3 +28,9 @@ secrets.json
 *.ntvs*
 *.njsproj
 *.sln.docstates
+.run/
+
+# IDE / Tools
+.idea/
+.claude/
+.run/

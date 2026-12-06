@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <InvariantGlobalization>false</InvariantGlobalization>
@@ -13,48 +13,24 @@
         <DebugType>full</DebugType>
     </PropertyGroup>
 
+    <!-- Das Testprojekt liegt unter tests/ und darf nicht ins Hauptprojekt kompiliert werden. -->
     <ItemGroup>
-        <PackageReference Include="AutoMapper" Version="13.0.1"/>
+        <Compile Remove="tests/**" />
+        <Content Remove="tests/**" />
+        <None Remove="tests/**" />
+        <EmbeddedResource Remove="tests/**" />
+    </ItemGroup>
+
+    <ItemGroup>
         <PackageReference Include="BCrypt.Net-Next" Version="4.0.3" />
-        <PackageReference Include="DotNetEnv" Version="3.0.0"/>
-        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.11"/>
-        <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="8.0.11"/>
-        <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="8.0.22" />
-        <PackageReference Include="Microsoft.AspNetCore.Mvc" Version="2.2.0"/>
-        <PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="8.0.4"/>
-        <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="8.0.3"/>
-        <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.11" />
-        <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.11">
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
             <PrivateAssets>all</PrivateAssets>
         </PackageReference>
-        <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="9.0.11">
-            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-            <PrivateAssets>all</PrivateAssets>
-        </PackageReference>
-        <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.3.0"/>
-        <PackageReference Include="Newtonsoft.Json" Version="13.0.3"/>
-        <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="9.0.4" />
-        <PackageReference Include="Swashbuckle.AspNetCore" Version="6.4.0"/>
-    </ItemGroup>
-
-    <ItemGroup>
-        <_ContentIncludedByDefault Remove="Netzwerk\appsettings.Development.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\appsettings.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\bin\Debug\net8.0\appsettings.Development.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\bin\Debug\net8.0\appsettings.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\bin\Debug\net8.0\Netzwerk.deps.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\bin\Debug\net8.0\Netzwerk.runtimeconfig.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\obj\Debug\net8.0\Netzwerk.sourcelink.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\obj\Debug\net8.0\staticwebassets.build.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\obj\Netzwerk.csproj.nuget.dgspec.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\obj\project.assets.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\obj\project.packagespec.json"/>
-        <_ContentIncludedByDefault Remove="Netzwerk\Properties\launchSettings.json"/>
-    </ItemGroup>
-
-    <ItemGroup>
-        <Content Include="Netzwerk.sln"/>
+        <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+        <PackageReference Include="Swashbuckle.AspNetCore" Version="11.0.1" />
     </ItemGroup>
 
 </Project>

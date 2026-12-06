@@ -1,68 +1,41 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using Netzwerk.DTOs;
 using Netzwerk.Interfaces;
+using Netzwerk.Model;
 
 namespace Netzwerk.Controllers;
 
-[Route("api/[controller]")]
 [ApiController]
+[Route("api/[controller]")]
 [Authorize]
-public class MapController(IMapService mapService) : ControllerBase
+public class MapController(IMapService maps) : ControllerBase
 {
+    /// <summary>Öffentliche und eigene Karten; <c>?mine=true</c> nur eigene.</summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<MapDto>>> GetMap()
-    {
-        var markers = await mapService.GetMapsAsync();
-        return Ok(markers);
-    }
+    public async Task<ActionResult<IEnumerable<MapDto>>> GetMaps([FromQuery] bool mine = false) =>
+        Ok(await maps.GetMapsAsync(mine));
 
     [HttpGet("{id:int}")]
-    public async Task<ActionResult<MapDto>> GetMap(int id)
-    {
-        var marker = await mapService.GetMapAsync(id);
-        if (marker == null) return NotFound();
-
-        return Ok(marker);
-    }
-
+    public async Task<ActionResult<MapDto>> GetMap(int id) => await maps.GetMapAsync(id);
 
     [HttpPost]
-    public async Task<IActionResult> PostMap(MapDto markerDto)
+    [Authorize(Roles = Roles.Writers)]
+    public async Task<ActionResult<MapDto>> PostMap(MapRequest request)
     {
-        try
-        {
-            var markerResponse = await mapService.CreateMapAsync(markerDto);
-            return Ok(markerResponse);
-        }
-        catch (DbUpdateException e)
-        {
-            return BadRequest(e.InnerException?.Message);
-        }
-    }
-
-    [HttpDelete("{id:int}")]
-    public async Task<IActionResult> DeleteMap(int id)
-    {
-        var marker = await mapService.DeleteMapAsync(id);
-        if (!marker) return NotFound();
-
-        return NoContent();
+        var map = await maps.CreateMapAsync(request);
+        return CreatedAtAction(nameof(GetMap), new { id = map.Id }, map);
     }
 
     [HttpPut("{id:int}")]
-    public async Task<IActionResult> PutMap(int id, MapDto marker)
-    {
-        try
-        {
-            var myMap = await mapService.UpdateMapAsync(id, marker);
+    [Authorize(Roles = Roles.Writers)]
+    public async Task<ActionResult<MapDto>> PutMap(int id, MapRequest request) => await maps.UpdateMapAsync(id, request);
 
-            return Ok(myMap);
-        }
-        catch (Exception e)
-        {
-            return StatusCode(500, e.Message);
-        }
+    [HttpDelete("{id:int}")]
+    [Authorize(Roles = Roles.Writers)]
+    public async Task<IActionResult> DeleteMap(int id)
+    {
+        await maps.DeleteMapAsync(id);
+        return NoContent();
     }
 }
