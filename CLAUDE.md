@@ -34,7 +34,7 @@ Beide Repos werden **zusammen** betrachtet; dieser Vertrag muss auf beiden Seite
 - **Ports/CORS:** API `http://localhost:5094`, Frontend `http://localhost:3000` (fest in `vite.config.js`). Anderer Origin -> hier `Cors:AllowedOrigins`.
 - **Frontend-Adresse der API:** `VITE_API_URL` (wird beim Frontend-Build eingebacken, Standard `http://localhost:5094/api`).
 - **Token-Ablauf:** Das Frontend (`authService.js`/`httpService.js`) tauscht bei 401 einmal das Refresh-Token und wiederholt die Anfrage; schlägt das fehl, meldet es ab. Darum liefert das Backend **401 nur für „nicht angemeldet/abgelaufen“**, fachliche Fehler (z. B. falsches aktuelles Passwort) als 400/403/409.
-- **Antwortformat:** Fehler als ProblemDetails (`errorMessage()` im Frontend liest `detail`/`errors`); `GET /api/Marker` liefert die Gesamtzahl in `X-Total-Count` (CORS-exposed).
+- **Antwortformat:** Fehler als ProblemDetails (`errorMessage()` im Frontend liest `errors` bzw. `title` (dort steht die Fehlermeldung)); `GET /api/Marker` liefert die Gesamtzahl in `X-Total-Count` (CORS-exposed).
 - **Änderung an DTOs, Auth, Rollen oder Routen:** im selben Zug Frontend anpassen (Branch-Namen gleich wählen, PRs gegenseitig verlinken, beide mergen) und deren `CLAUDE.md` mitpflegen.
 - Gemeinsames Setup mit Docker: `docker compose up --build` in diesem Repo (baut auch `../netzwerk-frontend`).
 
