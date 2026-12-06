@@ -90,6 +90,38 @@ public class AuthService(
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, DateTime.UtcNow));
     }
 
+    public async Task LogoutAllAsync(int userId) => await RevokeAllAsync(userId);
+
+    public async Task<AuthResponse> ChangePasswordAsync(int userId, ChangePasswordRequest request)
+    {
+        var user = await db.Users.FindAsync(userId) ?? throw new NotFoundException();
+        // 400 statt 401: ein 401 würde das Frontend als abgelaufene Sitzung deuten und abmelden.
+        if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+            throw new BadRequestException("Aktuelles Passwort ist falsch.");
+        if (request.CurrentPassword == request.NewPassword)
+            throw new BadRequestException("Das neue Passwort muss sich vom aktuellen unterscheiden.");
+
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        user.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+
+        // Alle anderen Geräte abmelden; diese Sitzung bekommt ein frisches Token-Paar.
+        await RevokeAllAsync(userId);
+        return await IssueAsync(user);
+    }
+
+    private Task<int> RevokeAllAsync(int userId) =>
+        db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, DateTime.UtcNow));
+
+    /// <summary>Löscht abgelaufene bzw. lange widerrufene Refresh-Tokens aller Nutzer (läuft beim Start).</summary>
+    public static Task<int> PurgeTokensAsync(ApiContext db)
+    {
+        var now = DateTime.UtcNow;
+        var cutoff = now.AddDays(-7);
+        return db.RefreshTokens.Where(t => t.ExpiresAt < now || t.RevokedAt < cutoff).ExecuteDeleteAsync();
+    }
+
     public AuthResponse CreateGuest()
     {
         var (token, expires) = jwt.CreateGuestToken();

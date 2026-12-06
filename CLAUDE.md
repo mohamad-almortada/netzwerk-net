@@ -13,12 +13,12 @@ Kein AutoMapper (ab v15 kommerziell, 13.x verwundbar) – Mapping ist explizit i
 | Befehl | Zweck |
 |---|---|
 | `dotnet run --launch-profile http` | API auf **http://localhost:5094** (Swagger unter `/swagger`) |
-| `dotnet test tests/Netzwerk.Tests` | 21 Integrationstests (brauchen Postgres, siehe unten) |
+| `dotnet test tests/Netzwerk.Tests` | 24 Integrationstests (brauchen Postgres, siehe unten) |
 | `dotnet ef migrations add <Name>` | neue Migration (Tool: `dotnet-ef` **10.0.x**, nicht 11!) |
 | `dotnet ef database update` | Migrationen anwenden (in Development läuft das beim Start automatisch) |
 | `docker compose up --build` | Postgres + API + Frontend (siehe `docker-compose.yml`, `.env.example`) |
-| `dotnet build -c Release -warnaserror` | muss ohne Warnungen laufen (CI) |
-| `dotnet list package --vulnerable --include-transitive` | muss leer sein (CI) |
+| `dotnet build -c Release -warnaserror` | muss ohne Warnungen laufen |
+| `dotnet list package --vulnerable --include-transitive` | muss leer sein |
 
 ## Lokale Entwicklung einrichten
 1. Postgres: `docker run -d --name netzwerk-pg -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=netzwerk -p 5432:5432 postgres:16-alpine`
@@ -28,6 +28,15 @@ Kein AutoMapper (ab v15 kommerziell, 13.x verwundbar) – Mapping ist explizit i
    Migration beim Start und Dev-Seed ein. Seed legt an: Kategorien, **dev / dev12345 (Admin)**, **alice / alice12345 (User, hat private Karte)**, Beispiel-Marker.
 4. Tests: zweite DB `netzwerk_test` auf demselben Server (`docker exec netzwerk-pg psql -U postgres -c "create database netzwerk_test"`);
    Verbindung überschreibbar mit `TEST_DB_CONNECTION`. Die Testdatenbank wird bei jedem Lauf gelöscht und neu migriert.
+
+## Zusammenspiel mit dem Frontend (`netzwerk-frontend`, lokal `../netzwerk-frontend`)
+Beide Repos werden **zusammen** betrachtet; dieser Vertrag muss auf beiden Seiten stimmen:
+- **Ports/CORS:** API `http://localhost:5094`, Frontend `http://localhost:3000` (fest in `vite.config.js`). Anderer Origin -> hier `Cors:AllowedOrigins`.
+- **Frontend-Adresse der API:** `VITE_API_URL` (wird beim Frontend-Build eingebacken, Standard `http://localhost:5094/api`).
+- **Token-Ablauf:** Das Frontend (`authService.js`/`httpService.js`) tauscht bei 401 einmal das Refresh-Token und wiederholt die Anfrage; schlägt das fehl, meldet es ab. Darum liefert das Backend **401 nur für „nicht angemeldet/abgelaufen“**, fachliche Fehler (z. B. falsches aktuelles Passwort) als 400/403/409.
+- **Antwortformat:** Fehler als ProblemDetails (`errorMessage()` im Frontend liest `detail`/`errors`); `GET /api/Marker` liefert die Gesamtzahl in `X-Total-Count` (CORS-exposed).
+- **Änderung an DTOs, Auth, Rollen oder Routen:** im selben Zug Frontend anpassen (Branch-Namen gleich wählen, PRs gegenseitig verlinken, beide mergen) und deren `CLAUDE.md` mitpflegen.
+- Gemeinsames Setup mit Docker: `docker compose up --build` in diesem Repo (baut auch `../netzwerk-frontend`).
 
 ## Struktur
 - `Program.cs` – DI, Auth, Rate Limiting, CORS, Pipeline, Start-Aufgaben (Migration, Admin-Promotion, Dev-Seed); endet mit `public partial class Program` (für Tests)
@@ -51,12 +60,13 @@ Kein AutoMapper (ab v15 kommerziell, 13.x verwundbar) – Mapping ist explizit i
 - Votes: eine Stimme je Nutzer und Marker (Unique-Index), +1/−1, nicht auf eigene Marker. Score ≥ `Verification:Threshold` (3) -> `verified`,
   ≤ −Threshold -> `rejected`, sonst `pending`. Setzt ein Admin den Status (`PUT /api/Marker/{id}/status`), ist `VerifiedBy` gesetzt und Votes ändern ihn nicht mehr.
   Wird ein Marker verschoben (Nicht-Admin), werden Status und Votes zurückgesetzt.
+- Passwort ändern: `PUT /api/Auth/password` (aktuelles Passwort nötig, falsch -> **400**, nie 401, weil das Frontend 401 als abgelaufene Sitzung deutet). Danach sind alle Refresh-Tokens widerrufen, die Antwort enthält ein frisches Paar für das aktuelle Gerät; bereits ausgestellte Access-Tokens gelten bis zum Ablauf (1 h). `POST /api/Auth/logout-all` beendet alle Sitzungen.
 - Benutzername und E-Mail werden **klein gespeichert** (Unique-Indizes); Login mit Benutzername oder E-Mail. Passwort 8–72 Zeichen (bcrypt-Limit).
 
 ## Konfiguration (appsettings.json, per Umgebungsvariable mit `__` überschreibbar)
 `Jwt:*` (Pflicht, wird beim Start geprüft), `ConnectionStrings:DefaultConnection`, `Cors:AllowedOrigins` (Standard `http://localhost:3000`),
 `RateLimiting:GlobalPermitLimit` (300/min/IP), `RateLimiting:AuthPermitLimit` + `AuthWindowMinutes` (5 je 5 min, nur Login/Registrierung/Gast),
-`Registration:MaxUsers` (50, 0 = unbegrenzt), `Verification:Threshold`, `Database:MigrateOnStartup`, `Admin:Emails` (werden beim Start/Registrierung Admin), `Seed:DevData`.
+`ForwardedHeaders:Enabled` (+ `KnownProxies`/`KnownNetworks`, siehe Fallstricke), `Registration:MaxUsers` (50, 0 = unbegrenzt), `Verification:Threshold`, `Database:MigrateOnStartup`, `Admin:Emails` (werden beim Start/Registrierung Admin), `Seed:DevData`.
 
 ## Fallstricke
 - **Lat/Lon sind `double`** (früher Strings). Die Migration `SecurityAndFeatures` enthält handgeschriebenes SQL mit `USING "Lat"::double precision`,
@@ -67,13 +77,14 @@ Kein AutoMapper (ab v15 kommerziell, 13.x verwundbar) – Mapping ist explizit i
 - Der Rate Limiter braucht `UseRouting` **vor** `UseRateLimiter`, sonst greifen `[EnableRateLimiting]`-Attribute nicht; CORS davor, damit 429 CORS-Header hat.
 - Compose: `Jwt__*` und Connection-String kommen als Umgebungsvariablen (user-secrets erreichen keinen Container); die DB hat ein **eigenes Volume**,
   nicht die lokale Dev-Datenbank. `VITE_API_URL` wird beim Frontend-Build eingebacken.
-- Hinter einem Reverse Proxy sieht der Rate Limiter nur die Proxy-IP, solange keine `ForwardedHeaders` konfiguriert sind.
+- Hinter einem Reverse Proxy sieht der Rate Limiter nur die Proxy-IP: dann `ForwardedHeaders__Enabled=true` und die Proxy-Adresse(n) in `ForwardedHeaders__KnownProxies__0` bzw. `KnownNetworks__0` (CIDR) setzen. Ohne Eintrag wird nur Loopback vertraut; **nie** alle Quellen freigeben, sonst lässt sich die Client-IP (und damit das Limit) fälschen.
+- Abgelaufene/widerrufene Refresh-Tokens werden beim Anmelden (je Nutzer) und beim Start (alle) gelöscht.
 
 ## Bewusst nicht gebaut / offen
-Passwort ändern und „Passwort vergessen“ (kein Mailversand), E-Mail-Bestätigung, Admin-Oberfläche im Frontend, Räumung abgelaufener Gast-Tokens (zustandslos, nicht nötig),
-`ForwardedHeaders`, Logging/Metriken-Anbindung.
+„Passwort vergessen“ (kein Mailversand), E-Mail-Bestätigung, Admin-Oberfläche im Frontend, Melden/Sperren von Nutzern, Textsuche bei Markern,
+Logging/Metriken-Anbindung, Sperrliste für Access-Tokens (stateless, 1 h Lebensdauer).
 
 ## Arbeitsweise
-- Branch + PR gegen `master`; vor dem Commit `dotnet build -c Release -warnaserror` und `dotnet test` (CI macht dasselbe plus Schwachstellen-Check, `.github/workflows/ci.yml`).
+- Branch + PR gegen `master`; vor dem Commit `dotnet build -c Release -warnaserror` und `dotnet test`. **Kein GitHub Actions** (bewusste Entscheidung, auch im Frontend) – Prüfung läuft lokal; zusätzlich `dotnet list package --vulnerable --include-transitive`.
 - `gh` braucht den Account `mohamad-almortada` (`GH_TOKEN=$(gh auth token --user mohamad-almortada)`).
 - Keine Geheimnisse committen: `appsettings.Development.json`, `.env`, user-secrets bleiben lokal.

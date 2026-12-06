@@ -28,6 +28,14 @@ public class RefreshRequest
     [Required, StringLength(256)] public string RefreshToken { get; set; } = string.Empty;
 }
 
+public class ChangePasswordRequest
+{
+    [Required, StringLength(128)] public string CurrentPassword { get; set; } = string.Empty;
+
+    [Required, StringLength(72, MinimumLength = 8, ErrorMessage = "Passwort: 8-72 Zeichen.")]
+    public string NewPassword { get; set; } = string.Empty;
+}
+
 public class AuthResponse
 {
     public string Token { get; set; } = string.Empty;
