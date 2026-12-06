@@ -36,6 +36,7 @@ public class UserController(IUserService userService) : ControllerBase
         return Ok(user);
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPost]
     [AllowAnonymous]
     public async Task<IActionResult> PostUser(UsersDto userDto)
@@ -51,6 +52,7 @@ public class UserController(IUserService userService) : ControllerBase
         }
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteUser(int id)
     {
@@ -60,6 +62,7 @@ public class UserController(IUserService userService) : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPut("{id:int}")]
     public async Task<IActionResult> PutUser(int id, UsersDto user)
     {

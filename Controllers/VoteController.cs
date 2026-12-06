@@ -28,6 +28,7 @@ public class VoteController(IVoteService voteService) : ControllerBase
     }
     
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPost]
     public async Task<IActionResult> PostVote(VoteDto markerDto)
     {
@@ -42,6 +43,7 @@ public class VoteController(IVoteService voteService) : ControllerBase
         }
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> DeleteVote(int id)
     {
@@ -51,6 +53,7 @@ public class VoteController(IVoteService voteService) : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPut("{id:int}")]
     public async Task<IActionResult> PutVote(int id, VoteDto marker)
     {

@@ -86,20 +86,59 @@ builder.Services.AddAuthentication(options =>
         };
     });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    // Gast-Tokens (Claim guest=true) dürfen nur lesen.
+    options.AddPolicy("NotGuest", policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(ctx => !ctx.User.HasClaim("guest", "true")));
+});
+
+var corsOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
+                  ?? ["http://localhost:3000"];
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
+    .WithOrigins(corsOrigins)
+    .AllowAnyMethod()
+    .AllowAnyHeader()));
+
 builder.Services.AddRateLimiter(options =>
 {
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    // Allgemein: 300 Anfragen pro Minute pro Benutzer (uid/sub) bzw. Client-IP.
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: httpContext.User.Identity?.Name ?? httpContext.Request.Headers.Host.ToString(),
-            factory: partition => new FixedWindowRateLimiterOptions
+            partitionKey: ClientKey(httpContext),
+            factory: _ => new FixedWindowRateLimiterOptions
             {
                 AutoReplenishment = true,
-                PermitLimit = 5,
+                PermitLimit = 300,
                 QueueLimit = 0,
-                Window = TimeSpan.FromMinutes(5)
+                Window = TimeSpan.FromMinutes(1)
+            }));
+
+    // Login/Register/Guest: 10 pro Minute pro Client-IP (gegen Brute-Force).
+    options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 10,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
             }));
 });
+
+static string ClientKey(HttpContext ctx)
+{
+    var user = ctx.User.FindFirst("uid")?.Value
+               ?? ctx.User.FindFirst("sub")?.Value
+               ?? ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    return user is not null
+        ? $"user:{user}"
+        : $"ip:{ctx.Connection.RemoteIpAddress}";
+}
 var app = builder.Build();
 if (app.Environment.IsDevelopment())
 {
@@ -107,13 +146,13 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-app.UseRateLimiter();
-
-app.UseCors(options => options.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
 app.UseRouting();
+app.UseCors();
 
-app.UseAuthentication(); 
-app.UseAuthorization();  
+app.UseAuthentication();
+app.UseAuthorization();
+// Nach der Authentifizierung, damit der Benutzer für das Limit bekannt ist.
+app.UseRateLimiter();
 
 app.MapControllers();
 

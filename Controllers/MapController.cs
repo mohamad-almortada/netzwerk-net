@@ -28,6 +28,7 @@ public class MapController(IMapService mapService) : ControllerBase
     }
 
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPost]
     public async Task<IActionResult> PostMap(MapDto markerDto)
     {
@@ -42,6 +43,7 @@ public class MapController(IMapService mapService) : ControllerBase
         }
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> DeleteMap(int id)
     {
@@ -51,6 +53,7 @@ public class MapController(IMapService mapService) : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPut("{id:int}")]
     public async Task<IActionResult> PutMap(int id, MapDto marker)
     {

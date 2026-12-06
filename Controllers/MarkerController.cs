@@ -36,6 +36,7 @@ public class MarkerController(IMarkerService markerService) : ControllerBase
         return Ok(marker);
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPost]
     public async Task<IActionResult> PostMarker(MarkerDto markerDto)
     {
@@ -50,6 +51,7 @@ public class MarkerController(IMarkerService markerService) : ControllerBase
         }
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> DeleteMarker(int id)
     {
@@ -59,6 +61,7 @@ public class MarkerController(IMarkerService markerService) : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = "NotGuest")]
     [HttpPut("{id:int}")]
     public async Task<IActionResult> PutMarker(int id, MarkerDto marker)
     {
